@@ -83,8 +83,11 @@ class MotionScreen(Screen):
         "twins": ("seq_ax", "twin_title"),
     }
 
-    def __init__(self, app):
+    def __init__(self, app, lecture=False):
         super().__init__(app)
+        self.lecture = lecture
+        if lecture:
+            self.GRAPHS = {key: graph for key, graph in self.GRAPHS.items() if key != "map"}
         self.scenario = "H"
         p, v0 = SCENARIOS["H"]
         self.params, self.v0 = p, v0
@@ -92,6 +95,9 @@ class MotionScreen(Screen):
         self.running = False
         default = config.motion.twin_default
         self.twin_key = str(default) if str(default) in TWINS else "off"
+        if lecture:
+            self.twin_key = min(TWINS, key=TWINS.get, default="off")
+            self.speed = max(config.motion.speed_min, min(4.0, config.motion.speed_max))
         self.show_projection = True
         self.show_sections = True
         self.flash = 0.0
@@ -118,6 +124,8 @@ class MotionScreen(Screen):
         self.b_back = Button(lambda: t("back"), lambda: app.show("menu"))
         self.widgets = [app.tabs, self.sc_row1, self.sc_row2, self.s_gamma, self.s_h, self.s_v0, self.twin_sel,
                         self.s_speed, self.b_run, self.b_step, self.b_reset, self.b_proj, self.b_sect, self.b_back]
+        for control in (self.sc_row2, self.s_gamma, self.s_h, self.s_v0):
+            control.visible = not lecture
         self._reset()
 
     # ---------- состояние ----------
@@ -346,17 +354,19 @@ class MotionScreen(Screen):
         section("sec_scenario")
         self.sc_row1.layout((x, y, width, row))
         y += row + gap
-        self.sc_row2.layout((x, y, width, row))
-        y += row + gap * 2
-        section("sec_params")
-        for s in (self.s_gamma, self.s_h, self.s_v0):
-            s.layout((x, y, width, slider_h))
-            y += slider_h + gap
+        if not self.lecture:
+            self.sc_row2.layout((x, y, width, row))
+            y += row + gap * 2
+            section("sec_params")
+            for s in (self.s_gamma, self.s_h, self.s_v0):
+                s.layout((x, y, width, slider_h))
+                y += slider_h + gap
         y += gap
         section("sec_twin")
         self.twin_sel.layout((x, y, width, row))
         y += row + gap * 2
         self.formula_pos = (x, y)
+        self.crossing_pos = (x, y + 3 * gap)
 
         # снизу вверх: язык и «Назад», строки информации, кнопки, скорость
         bottom = self.panel.bottom - 10
@@ -385,15 +395,16 @@ class MotionScreen(Screen):
         lx = m + int(u * 3.2)
         lw = (px - m - lx - 30) if self.app.panel_open else (w - 48 - lx)
         title_h, ticks_h, pgap = int(u * 1.5), int(u * 1.5), int(u * 0.6)
-        free = h - 2 * m - 3 * title_h - 2 * ticks_h - 2 * pgap - int(u * 0.5)
+        legend_h = int(u * 1.65)
+        free = h - 2 * m - 3 * title_h - legend_h - 2 * ticks_h - 2 * pgap - int(u * 0.5)
         h0 = int(free * 0.18)
         h1 = int(free * 0.40)
         h2 = free - h0 - h1
         self.title_h = title_h
         y = m
         self.osc_title = (lx, y)
-        self.osc_rect = pygame.Rect(lx - int(u * 2.5), y + title_h, lw + int(u * 2.5), h0)
-        y += title_h + h0 + pgap
+        self.osc_rect = pygame.Rect(lx - int(u * 2.5), y + title_h + legend_h, lw + int(u * 2.5), h0)
+        y += title_h + legend_h + h0 + pgap
         side = min(h1, int(lw * 0.4))
         self.phase_title = (lx, y)
         self.phase_ax = Axes((lx, y + title_h, side, h1), (-1, 1), (-1, 1))
@@ -409,6 +420,8 @@ class MotionScreen(Screen):
         data_height = max(30, h2 - int(u * 3.4))
         self.map_ax = Axes((lx, data_top, side2, data_height), (-1, 1), (-1, 1))
         x2 = lx + side2 + gx
+        if self.lecture:
+            x2 = lx
         w2 = lx + lw - x2
         self.twin_title = (x2, y)
         # Один высокий график; подпись и легенда вынесены за область данных.
@@ -428,14 +441,26 @@ class MotionScreen(Screen):
         self.b_proj.selected = self.show_projection
         self.b_sect.selected = self.show_sections
         super().draw(surf)
+        if self.lecture:
+            x, y = self.crossing_pos
+            draw_text(surf, t("last_crossing"), (x, y), int(u * 1.05), bold=True)
+            label = t("first_crossing")
+            if self.motion.crossings:
+                half = self.motion.halves[-2]
+                label = t("crossing_result", before=theme.num(half.before), after=theme.num(half.after),
+                          outcome=t("crossing_hit" if half.hit else "crossing_miss"))
+            draw_text(surf, label, (x, y + int(u * 1.8)),
+                      fit_text(label, int(u), self.panel.right - 12 - x))
         self._draw_info(surf)
         self._draw_oscillator(surf)
         self._draw_phase(surf)
         self._draw_timeline(surf)
         self._draw_projection(surf)
-        self._draw_map(surf)
+        if not self.lecture:
+            self._draw_map(surf)
         self._draw_twins(surf)
-        self._draw_sequence_projection(surf)
+        if not self.lecture:
+            self._draw_sequence_projection(surf)
         if self.motion.escaped:
             self._draw_message(surf, t("escaped"), self.time_ax.rect)
 
@@ -487,8 +512,9 @@ class MotionScreen(Screen):
         lines = [
             t("state_line", t=f"{mo.t:.2f}", x=theme.num(x), v=theme.num(v)),
             t("count_line", n=mo.crossings, hits=mo.hits),
-            region,
         ]
+        if not self.lecture:
+            lines.append(region)
         px, py = self.info_pos
         width = self.panel.right - 12 - px
         for i, line in enumerate(lines):
@@ -512,7 +538,7 @@ class MotionScreen(Screen):
                  ("rect", theme.PROCESS, t("lg_section_short"))]
         if self.twin:
             items.append(("rect", theme.TWIN, t("lg_twin")))
-        draw_legend(surf, items, r.right, self.osc_title[1], int(u * 0.85))
+        draw_legend(surf, items, r.right, self.osc_title[1] + self.title_h, int(u * 0.85))
         x, v = self.motion.state()
         cx = r.centerx
         cy = r.y + int(r.height * 0.45)

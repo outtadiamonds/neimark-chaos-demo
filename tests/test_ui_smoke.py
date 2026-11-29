@@ -72,6 +72,61 @@ class UiSmokeTest(unittest.TestCase):
             self.assertEqual(app.active, target)
             frames(app, 2)
 
+    def test_lecture_and_advanced_keep_separate_experiments(self):
+        app = self.app
+        menu = app.screens["menu"]
+        click(app, menu.buttons[0].rect.center)
+        lecture = app.screens["motion"]
+        self.assertTrue(lecture.lecture)
+        self.assertIsNotNone(lecture.twin)
+        self.assertFalse(lecture.s_gamma.visible)
+        self.assertNotIn("map", lecture.GRAPHS)
+        click(app, lecture.sc_row1.buttons[1].rect.center)
+        click(app, app.tabs.buttons[1].rect.center)
+        corr = app.screens["demo"]
+        self.assertEqual(corr.preset_sel.value, "E")
+        self.assertFalse(corr.plane.visible)
+        self.assertFalse(corr.mode_sel.visible)
+        click(app, corr.b_all.rect.center)
+        frames(app, 20)
+        self.assertEqual(corr.built, len(corr.lags))
+        click(app, corr.b_back.rect.center)
+        click(app, menu.buttons[4].rect.center)
+        advanced = app.screens["motion"]
+        self.assertTrue(advanced.s_gamma.visible)
+        self.assertIn("map", advanced.GRAPHS)
+        click(app, advanced.sc_row2.buttons[1].rect.center)
+        self.assertEqual(advanced.scenario, "free")
+        click(app, advanced.b_back.rect.center)
+        click(app, menu.buttons[0].rect.center)
+        self.assertIs(app.screens["motion"], lecture)
+        self.assertEqual(lecture.scenario, "E")
+        self.assertEqual(app.screens["demo"].built, len(corr.lags))
+
+    def test_kick_game_threshold_scoring_and_replay(self):
+        app = self.app
+        click(app, app.screens["menu"].buttons[5].rect.center)
+        self.assertEqual(app.active, "games")
+        click(app, app.screens["games"].quiz.rect.center)
+        self.assertEqual(app.active, "game")
+        game = app.screens["game"]
+        self.assertCountEqual(game.trials, game.starts)
+        for index, start in enumerate(game.trials):
+            hit = start <= -0.8
+            guess = hit if index else not hit
+            click(app, (game.yes if guess else game.no).rect.center)
+            half = game.motion.halves[0]
+            self.assertEqual(half.hit, hit)
+            if start == -0.8:
+                self.assertEqual((half.before, half.after), (1.0, 0.0))
+            self.assertEqual(game.score, index)
+            game.answer(guess)
+            self.assertEqual(game.score, index)
+            frames(app, 1)
+            click(app, game.next.rect.center)
+        self.assertEqual((game.index, game.score, game.correct), (0, 0, None))
+        self.assertTrue(game.yes.visible)
+
     def test_demo_interaction(self):
         app = self.app
         app.show("demo")

@@ -35,6 +35,33 @@ def save(surf, name):
     print(path)
 
 
+def fig_decay():
+    """Two successive positive turning points, drawn exactly a damped period apart."""
+    s = canvas(1050, 450)
+    beta = 0.09
+    def point(t, x):
+        return (round(68 + 62 * t), round(236 - 157 * x))
+
+    pygame.draw.line(s, theme.AXIS, (30, 236), (1020, 236), 2)
+    pygame.draw.line(s, theme.AXIS, (68, 25), (68, 410), 2)
+    draw_text(s, "x", (43, 13), FS, italic=True)
+    draw_text(s, "t", (1025, 234), FS, italic=True)
+    times = [i / 60 for i in range(904)]
+    curve = [point(t, math.exp(-beta * t) * (math.cos(t) + beta * math.sin(t))) for t in times]
+    pygame.draw.lines(s, theme.PROCESS, False, curve, 5)
+    for t, label in ((0, "Aₙ"), (math.tau, "Aₙ₊₁")):
+        x, y = point(t, math.exp(-beta * t))
+        dashed_polyline(s, theme.MUTED, [(x, y), (x, 385)], width=2)
+        pygame.draw.circle(s, theme.PROCESS, (x, y), 8)
+        draw_text(s, label, (x + 11, y - 7), FS, anchor="bottomleft")
+    right, _ = point(math.tau, 0)
+    pygame.draw.line(s, theme.AXIS, (68, 382), (right, 382), 2)
+    for x in (68, right):
+        pygame.draw.line(s, theme.AXIS, (x, 374), (x, 390), 2)
+    draw_text(s, "T", ((68 + right) // 2, 390), FS, anchor="midtop", italic=True)
+    save(s, "fig_decay.png")
+
+
 def fig_phase():
     """Раскручивающаяся спираль с двумя ударами; точки на оси x = 0 — значения y_n."""
     w, h = 1000, 900
@@ -128,3 +155,4 @@ if __name__ == "__main__":
     fig_phase()
     fig_map()
     fig_plane()
+    fig_decay()

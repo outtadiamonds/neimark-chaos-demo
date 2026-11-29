@@ -84,8 +84,9 @@ class DemoScreen(Screen):
         "correlation": (("axes", 3), ("titles", 3)),
     }
 
-    def __init__(self, app):
+    def __init__(self, app, lecture=False):
         super().__init__(app)
+        self.lecture = lecture
         self.mode = "d"
         self.params = nm.PRESETS["H"]
         c = config.demo
@@ -102,8 +103,10 @@ class DemoScreen(Screen):
         self.zoom_ylim = None
 
         self.mode_sel = Segmented([("d", lambda: t("mode_d")), ("c", lambda: t("mode_c"))], "d", self._set_mode)
-        self.preset_sel = Segmented([("H", lambda: t("preset_H")), ("E", lambda: t("preset_E")),
-                                     ("custom", lambda: t("preset_custom"))], "H", self._set_preset)
+        presets = [("H", lambda: t("preset_H")), ("E", lambda: t("preset_E"))]
+        if not lecture:
+            presets.append(("custom", lambda: t("preset_custom")))
+        self.preset_sel = Segmented(presets, "H", self._set_preset)
         g, h = self.params.gamma, self.params.h
         self.s_gamma = Slider(lambda: t("gamma"), param_plane.GAMMA_MIN, param_plane.GAMMA_MAX, g, self._on_gamma, fmt=lambda v: f"{v:.3f}")
         self.s_h = Slider(lambda: t("h"), *self.params.h_range(), h, self._on_h, fmt=lambda v: f"{v:.3f}")
@@ -125,6 +128,8 @@ class DemoScreen(Screen):
         self.b_back = Button(lambda: t("back"), lambda: app.show("menu"))
         self.widgets = [app.tabs, self.mode_sel, self.preset_sel, self.s_gamma, self.s_h, self.plane, self.s_n,
                         self.s_speed, self.explain_sel, self.b_loupe, self.b_view, self.b_run, self.b_step, self.b_reset, self.b_all, self.b_back]
+        for control in (self.mode_sel, self.s_gamma, self.s_h, self.s_n, self.plane, self.portrait):
+            control.visible = not lecture
         self._recompute()
 
     # ---------- данные ----------
@@ -472,10 +477,11 @@ class DemoScreen(Screen):
             self.labels.append((key, (x, y)))
             y += int(u * 1.55)
 
-        section("sec_process")
-        self.mode_sel.layout((x, y, width, row))
-        y += row + gap
-        section("sec_params")
+        if not self.lecture:
+            section("sec_process")
+            self.mode_sel.layout((x, y, width, row))
+            y += row + gap
+        section("sec_scenario" if self.lecture else "sec_params")
         self.preset_sel.layout((x, y, width, row))
         y += row + gap
         self.s_gamma.layout((x, y, width, slider_h))
@@ -502,13 +508,14 @@ class DemoScreen(Screen):
         self.explain_sel.layout((x,y2,width,row))
         y2 -= gap + slider_h
         self.s_speed.layout((x, y2, width, slider_h))
-        y2 -= gap + slider_h
-        self.s_n.layout((x, y2, width, slider_h))
+        if not self.lecture:
+            y2 -= gap + slider_h
+            self.s_n.layout((x, y2, width, slider_h))
         y2 -= int(u * 1.55) + gap
         self.labels.append(("sec_build", (x, y2)))
+        self.sample_pos = (x, self.preset_sel.rect.bottom + 4 * gap)
 
         plane_h = y2 - plane_top - gap * 2
-        self.plane.visible = self.portrait.visible = True
         self.portrait.font_size = int(u * 0.85)
         if self.plane.visible:
             half = (width - 10) // 2
@@ -557,6 +564,15 @@ class DemoScreen(Screen):
                                                               self.panel.right - 12 - pos[0], bold=True)
             draw_text(surf, text, pos, size, theme.FG, bold=True)
         super().draw(surf)
+        if self.lecture:
+            lag, _ = self.current_lag()
+            lag = lag or 0
+            x, y = self.sample_pos
+            draw_text(surf, t("lecture_pairs"), (x, y), int(u * 1.05), bold=True)
+            for i, line in enumerate((t("lecture_count", n=len(self.data)),
+                                      t("lecture_lag", k=lag, pairs=len(self.data) - lag)), 1):
+                draw_text(surf, line, (x, y + int(i * u * 1.65)),
+                          fit_text(line, int(u), self.panel.right - 12 - x))
         self.portrait.draw(surf, self.cursor, self._cursor_range()[0])
         self._draw_info(surf)
         self._draw_process(surf)
@@ -583,7 +599,7 @@ class DemoScreen(Screen):
         lag, _ = self.current_lag()
         lines = []
         if lag is not None:
-            key = "info_value_d" if self.mode == "d" else "info_value_c"
+            key = "info_lecture" if self.lecture else "info_value_" + self.mode
             lines.append(t(key, k=lag, tau=self._fmt_lag(lag), v=theme.num(self._value(lag)),
                            t=theme.num(self.theory[lag])))
         else:
@@ -782,6 +798,8 @@ class DemoScreen(Screen):
             graph_line(surf, theme.SHIFTED, (px, ax.rect.y), (px, ax.rect.bottom), 1)
 
         # теория
+        if self.lecture:
+            return
         if self.mode == "d":
             pts = [ax.point(k, self.theory[k]) for k in self.lags]
             dashed_polyline(surf, theme.THEORY, pts, width=2)

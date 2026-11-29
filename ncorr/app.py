@@ -10,6 +10,8 @@ from .ui import param_plane
 from .i18n import t
 from .screens.authors import AuthorsScreen
 from .screens.demo import DemoScreen
+from .screens.game import GamesMenu, KickGame
+from .screens.slalom import SlalomScreen
 from .screens.menu import MenuScreen
 from .screens.motion import MotionScreen
 from .screens.theory import TheoryScreen
@@ -65,6 +67,7 @@ class App:
                               "motion", self._switch_tab)
         self.panel_open = True
         self.panel_toggle = Button(lambda: "›" if self.panel_open else "‹", self._toggle_panel)
+        self.lecture = False
         self._create_screens()
         self.active = "menu"
         self.running = True
@@ -74,13 +77,30 @@ class App:
         self._layout()
 
     def _create_screens(self):
+        self.experiments = {}
         self.screens = {
             "menu": MenuScreen(self),
-            "motion": MotionScreen(self),
-            "demo": DemoScreen(self),
+            "games": GamesMenu(self),
+            "slalom": SlalomScreen(self),
+            "game": KickGame(self),
             "theory": TheoryScreen(self),
             "authors": AuthorsScreen(self),
         }
+        self._select_experiment(self.lecture)
+
+    def _select_experiment(self, lecture):
+        self.lecture = lecture
+        if lecture not in self.experiments:
+            self.experiments[lecture] = {
+                "motion": MotionScreen(self, lecture=lecture),
+                "demo": DemoScreen(self, lecture=lecture),
+            }
+        self.screens.update(self.experiments[lecture])
+
+    def open_experiment(self, lecture):
+        self._select_experiment(lecture)
+        self.panel_open = True
+        self.show("motion")
 
     @staticmethod
     def _refresh_config():
@@ -185,6 +205,8 @@ class App:
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             if self.fullscreen:
                 self.toggle_fullscreen()
+            elif self.active in ("game", "slalom"):
+                self.show("games")
             elif self.active != "menu":
                 self.show("menu")
         elif self.panel_toggle.handle(event):

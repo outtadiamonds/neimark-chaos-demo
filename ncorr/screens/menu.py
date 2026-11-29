@@ -10,10 +10,12 @@ class MenuScreen(Screen):
     def __init__(self, app):
         super().__init__(app)
         self.buttons = [
-            Button(lambda: t("model"), lambda: app.show("motion")),
+            Button(lambda: t("model"), lambda: app.open_experiment(lecture=True)),
             Button(lambda: t("theory"), lambda: app.show("theory")),
             Button(lambda: t("authors"), lambda: app.show("authors")),
             Button(lambda: t("exit"), app.quit),
+            Button(lambda: t("advanced"), lambda: app.open_experiment(lecture=False)),
+            Button(lambda: t("games"), lambda: app.show("games")),
         ]
         self.widgets = list(self.buttons)
 
@@ -21,11 +23,13 @@ class MenuScreen(Screen):
         u = theme.unit(h)
         bw, bh = int(w * 0.26), int(h * 0.065)
         gap = int(h * 0.022)
-        y = int(h * 0.41)
-        for b in self.buttons:
-            b.rect = pygame.Rect((w - bw) // 2, y, bw, bh)
-            b.font_size = int(u * 1.5)
-            y += bh + gap
+        # Experiments on the left, reference and navigation on the right.
+        for col, indices in enumerate(((0, 4, 5), (1, 2, 3))):
+            x = w // 2 - bw - gap if col == 0 else w // 2 + gap
+            for row, index in enumerate(indices):
+                b = self.buttons[index]
+                b.rect = pygame.Rect(x, int(h * 0.46) + row * (bh + gap), bw, bh)
+                b.font_size = int(u * 1.5)
 
     def draw(self, surf):
         w, h = surf.get_size()

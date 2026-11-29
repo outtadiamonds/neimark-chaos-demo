@@ -112,9 +112,11 @@ class Segmented(Widget):
             b.font_size = self.font_size
 
     def handle(self, event):
-        return any(b.handle(event) for b in self.buttons)
+        return self.visible and any(b.handle(event) for b in self.buttons)
 
     def draw(self, surf):
+        if not self.visible:
+            return
         for (v, _), b in zip(self.options, self.buttons):
             b.selected = v == self.value
             b.draw(surf)
