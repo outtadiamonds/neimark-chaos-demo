@@ -7,6 +7,7 @@
 """
 import math
 import time
+from typing import NamedTuple
 
 import pygame
 
@@ -20,7 +21,7 @@ from ..ui.param_plane import ParamPlane, clamp
 from ..ui.phase_portrait import PhasePortrait
 from ..ui.plot import Axes, point_marker, graph_line, graph_lines, curve_line, fading_trail, boxed_text, dashed_polyline, label_box, point_process
 from ..ui.widgets import Button, Segmented, Slider, draw_text, fit_text, remember_text
-from .base import Screen
+from .base import ExperimentScreen
 
 # Числа берутся из assets/config.json (раздел "demo", см. config.py); refresh() перечитывает их
 S = TAU_STEP = KMAX = C_STEPS = CONT_HALF = CURSOR_SPAN = 0
@@ -43,6 +44,14 @@ def refresh():
 
 
 refresh()
+
+
+class BuildStage(NamedTuple):
+    name: str
+    active: int | None = None
+    count: int | None = None  # сколько вкладов из preview уже рисуется
+    bar_growth: float = 0.0
+    product_growth: float = 1.0  # доля высоты для появляющихся вкладов
 
 
 def ease(x):
@@ -75,7 +84,7 @@ def draw_legend(surf, items, right, top, fs):
         x += swatch + 6 + img.get_width() + gap
 
 
-class DemoScreen(Screen):
+class DemoScreen(ExperimentScreen):
     # графики, которые можно двигать в режиме разработчика: имя → (оси, заголовок)
     GRAPHS = {
         "process": (("axes", 0), ("titles", 0)),
@@ -85,17 +94,17 @@ class DemoScreen(Screen):
     }
 
     def __init__(self, app, lecture=False):
-        super().__init__(app)
-        self.lecture = lecture
+        super().__init__(app, lecture)
         self.mode = "d"
         self.params = nm.PRESETS["H"]
         c = config.demo
         self.n_samples = c.n_samples
-        self.speed = c.speed
+        self.speed = min(c.speed_max, max(c.speed_min, 0.5)) if lecture else c.speed
         self.seed = c.seed
         self.running = False
         self.filling = False
-        self.view = {"d": [0, c.view_d], "c": [0, c.view_c * S]}  # [начало, длина] окна просмотра
+        self.initial_view_d = min(16, c.view_d) if lecture else c.view_d
+        self.view = {"d": [0, self.initial_view_d], "c": [0, c.view_c * S]}  # [начало, длина] окна просмотра
         self._pan = None
         self.explain = True
         self.zoom_select = False
@@ -108,26 +117,28 @@ class DemoScreen(Screen):
             presets.append(("custom", lambda: t("preset_custom")))
         self.preset_sel = Segmented(presets, "H", self._set_preset)
         g, h = self.params.gamma, self.params.h
-        self.s_gamma = Slider(lambda: t("gamma"), param_plane.GAMMA_MIN, param_plane.GAMMA_MAX, g, self._on_gamma, fmt=lambda v: f"{v:.3f}")
-        self.s_h = Slider(lambda: t("h"), *self.params.h_range(), h, self._on_h, fmt=lambda v: f"{v:.3f}")
+        self.s_gamma = Slider(lambda: t("gamma"), param_plane.GAMMA_MIN, param_plane.GAMMA_MAX, g, self._on_gamma, fmt=theme.sig2)
+        self.s_h = Slider(lambda: t("h"), *self.params.h_range(), h, self._on_h, fmt=theme.sig2)
         self.plane = ParamPlane(self._on_plane)
         self.portrait = PhasePortrait()
         self.cursor = 0.0  # положение точки на фазовой плоскости, в полупериодах
         self.s_n = Slider(lambda: t("samples"), c.n_min, c.n_max, self.n_samples, self._on_n, log=True,
                           fmt=lambda v: f"{int(round(v, -2)):,}".replace(",", " "))
         self.s_speed = Slider(lambda: t("speed"), c.speed_min, c.speed_max, self.speed, self._on_speed, log=True,
-                              fmt=lambda v: f"× {v:.2g}")
+                              fmt=lambda v: "× " + theme.sig2(v))
         self.b_run = Button(lambda: t("pause") if self.running else t("run"), self._toggle_run)
         self.b_step = Button(lambda: t("step"), self._step_click)
         self.b_reset = Button(lambda: t("reset"), self._reset)
         self.b_all = Button(lambda: t("build_all"), self._build_all)
-        self.explain_sel = Segmented([("explain", lambda: t("explain_mode")),
-                                      ("fast", lambda: t("fast_mode"))], "explain", self._set_explain)
-        self.b_loupe = Button(lambda: t("loupe_active") if self.zoom_select else t("loupe"), self._toggle_loupe)
-        self.b_view = Button(lambda: t("whole_process"), self._reset_view)
         self.b_back = Button(lambda: t("back"), lambda: app.show("menu"))
         self.widgets = [app.tabs, self.mode_sel, self.preset_sel, self.s_gamma, self.s_h, self.plane, self.s_n,
-                        self.s_speed, self.explain_sel, self.b_loupe, self.b_view, self.b_run, self.b_step, self.b_reset, self.b_all, self.b_back]
+                        self.s_speed, self.b_run, self.b_step, self.b_reset, self.b_all, self.b_values, self.b_back]
+        if not lecture:
+            self.explain_sel = Segmented([("explain", lambda: t("explain_mode")),
+                                          ("fast", lambda: t("fast_mode"))], "explain", self._set_explain)
+            self.b_loupe = Button(lambda: t("loupe_active") if self.zoom_select else t("loupe"), self._toggle_loupe)
+            self.b_view = Button(lambda: t("whole_process"), self._reset_view)
+            self.widgets.extend((self.explain_sel, self.b_loupe, self.b_view))
         for control in (self.mode_sel, self.s_gamma, self.s_h, self.s_n, self.plane, self.portrait):
             control.visible = not lecture
         self._recompute()
@@ -166,13 +177,14 @@ class DemoScreen(Screen):
     # ---------- анимация ----------
 
     def _reset(self):
-        self.built = 0          # сколько столбиков уже построено
+        # Нулевой сдвиг служит общей точкой отсчёта для обоих режимов.
+        self.built = 1
+        self.b_step.enabled = self.built < len(self.lags)
         self.phase = None       # фаза анимации текущего шага 0..1 или None
         self.shift = 0.0        # показываемый сдвиг, в отсчётах
         self.shift_from = 0.0
         self.running = False
         self.filling = False
-        self._single_step = False
 
     def _begin_step(self):
         if self.built >= len(self.lags):
@@ -186,13 +198,17 @@ class DemoScreen(Screen):
         self.preview = list(range(start, start+max(1,int(count))))
 
     def _finish_step(self):
-        self.shift = float(self.lags[self.built])
+        lag = self.lags[self.built]
+        self._value(lag)
+        self.shift = float(lag)
         self.phase = None
         self.built += 1
+        if self.built == len(self.lags):
+            self.b_step.enabled = False
+            self.running = False
 
     def _toggle_run(self):
         self.filling = False
-        self._single_step = False
         if self.built >= len(self.lags):
             self._reset()
         self.running = not self.running
@@ -201,50 +217,45 @@ class DemoScreen(Screen):
         self.explain = name == "explain"
         self._reset()
 
+    def _pair_time(self):
+        # На лекции все примеры делят один интервал автоматической анимации.
+        if self.lecture:
+            return config.demo.explain_pair / (2 * len(self.preview))
+        return config.demo.explain_pair
+
     def _duration(self):
         if not self.explain:
             return 1/1.2
         c = config.demo
-        return c.explain_shift + 2*len(self.preview)*c.explain_pair + c.explain_average
+        return c.explain_shift + 2 * len(self.preview) * self._pair_time() + c.explain_average
 
     def _stage(self):
-        """(стадия, индекс пары, число показанных произведений, рост итогового столбика)."""
         if self.phase is None:
-            return "done", None, None, 1.0
+            return BuildStage("done", bar_growth=1.0)
         if not self.explain:
-            return "fast", None, None, ease((self.phase-PRODUCT_END)/(1-PRODUCT_END))
+            return BuildStage("fast", bar_growth=ease((self.phase-SHIFT_END)/(1-SHIFT_END)))
         c = config.demo
-        elapsed = self.phase*self._duration()
-        if elapsed < c.explain_shift:
-            return "shift", None, 0, 0.0
-        elapsed -= c.explain_shift
-        pair = int(elapsed/(2*c.explain_pair))
+        duration = self._duration()
+        elapsed = self.phase * duration - c.explain_shift
+        if elapsed < 0:
+            return BuildStage("shift", count=0)
+        # Проявляется уже вычисленное среднее по всей выборке. Показанные
+        # отдельно пары иллюстрируют произведения и не задают высоту столбика.
+        bar_growth = min(1.0, elapsed / (duration - c.explain_shift))
+        pair_time = self._pair_time()
+        pair = int(elapsed / (2 * pair_time))
         if pair < len(self.preview):
-            product = elapsed%(2*c.explain_pair) >= c.explain_pair
-            return "product" if product else "pair", self.preview[pair], pair+int(product), 0.0
-        elapsed -= 2*len(self.preview)*c.explain_pair
-        return "average", None, None, ease(elapsed/c.explain_average)
+            growth = min(1.0, (elapsed - 2 * pair * pair_time) / pair_time)
+            return BuildStage("product" if growth >= 1 else "pair", self.preview[pair],
+                              pair + 1, bar_growth, growth)
+        elapsed -= 2 * len(self.preview) * pair_time
+        return BuildStage("average", bar_growth=bar_growth, product_growth=ease(elapsed/c.explain_average))
 
     def _step_click(self):
+        """Одно нажатие завершает ровно один сдвиг и оставляет графики на паузе."""
         self.running = self.filling = False
-        self._single_step = not self.explain
-        if self.phase is None:
-            self._begin_step()
-        elif not self.explain:
+        if self.built < len(self.lags):
             self._finish_step()
-        else:
-            c = config.demo
-            boundaries = [c.explain_shift]
-            boundaries += [c.explain_shift+j*c.explain_pair for j in range(1,2*len(self.preview)+1)]
-            boundaries += [self._duration()]
-            elapsed = self.phase*self._duration()
-            nxt = next((v for v in boundaries if v > elapsed+1e-6), self._duration())
-            self.phase = nxt/self._duration()+1e-8
-            shift_fraction = min(1, nxt/c.explain_shift)
-            target = self.lags[self.built]
-            self.shift = self.shift_from+(target-self.shift_from)*ease(shift_fraction)
-            if self.phase >= 1:
-                self._finish_step()
 
     def _build_all(self):
         self.running = False
@@ -260,15 +271,14 @@ class DemoScreen(Screen):
 
     def update(self, dt):
         first, last = self._cursor_range()
-        self.cursor += dt * CURSOR_SPEED * self.speed
+        if self.running:
+            self.cursor += dt * CURSOR_SPEED * self.speed
         if not first <= self.cursor < last:
             self.cursor = float(first)
         if self.filling:
             start = time.perf_counter()
             while self.built < len(self.lags) and time.perf_counter() - start < 0.03:
-                self._value(self.lags[self.built])
-                self.built += 1
-            self.shift = float(self.lags[self.built - 1]) if self.built else 0.0
+                self._finish_step()
             if self.built >= len(self.lags):
                 self.filling = False
             return
@@ -276,7 +286,7 @@ class DemoScreen(Screen):
             if self.running:
                 self._begin_step()
             return
-        if not self.running and not self._single_step:
+        if not self.running:
             return
         self.phase += dt * self.speed / self._duration()
         target = self.lags[self.built]
@@ -288,8 +298,7 @@ class DemoScreen(Screen):
         """Сдвиг, для которого показаны произведения, и их видимость 0..1."""
         if self.phase is not None:
             if self.explain:
-                stage, _, count, _ = self._stage()
-                return self.lags[self.built], 0.0 if stage == "shift" else 1.0
+                return self.lags[self.built], 0.0 if self._stage().name == "shift" else 1.0
             return self.lags[self.built], ease((self.phase - SHIFT_END) / (PRODUCT_END - SHIFT_END))
         if self.built:
             return self.lags[self.built - 1], 1.0
@@ -364,7 +373,7 @@ class DemoScreen(Screen):
         self.zoom_drag = self._pan = None
 
     def _reset_view(self):
-        self.view[self.mode] = [0, config.demo.view_d if self.mode == "d" else config.demo.view_c*S]
+        self.view[self.mode] = [0, self.initial_view_d if self.mode == "d" else config.demo.view_c*S]
         self.zoom_ylim = None
         self.zoom_select = False
         self.zoom_drag = None
@@ -401,6 +410,15 @@ class DemoScreen(Screen):
     def handle(self, event):
         if super().handle(event):
             return True
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_SPACE:
+                self._toggle_run()
+                return True
+            if event.key == pygame.K_RIGHT:
+                self._step_click()
+                return True
+        if self.lecture:
+            return False
         v = self.view[self.mode]
         if self.zoom_select and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for i,ax in enumerate(self.axes[:3]):
@@ -436,20 +454,57 @@ class DemoScreen(Screen):
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self._pan:
             self._pan = None
             return True
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_SPACE:
-                self._toggle_run()
-                return True
-            if event.key == pygame.K_RIGHT:
-                self._step_click()
-                return True
         return False
 
     # ---------- раскладка ----------
 
+    def _lecture_layout(self, w, h):
+        u = self.u = round(theme.unit(h) * 1.5)
+        m = int(u * .8)
+        pw = max(285, int(w * .275))
+        px = w - pw - m if self.app.panel_open else w + 12
+        self.panel = pygame.Rect(px, m, pw, h - 2*m)
+        x, width = px + 12, pw - 24
+        gap, row = max(4, u // 3), round(h * .058)
+        def slot(fraction, height=row):
+            return pygame.Rect(x, round(h * fraction), width, height)
+        for control in self.widgets:
+            control.font_size = int(u * 1.04)
+        self.tabs_rect = slot(.036)
+        self.labels = [("sec_scenario", (x, int(h * .115)))]
+        self.preset_sel.layout(slot(.156))
+        self.sample_pos = (x, int(h * .235))
+        self.status_rect = slot(.375)
+        self.s_speed.layout(slot(.455, int(h * .081)))
+        def buttons(controls, fraction):
+            track = slot(fraction)
+            for i, button in enumerate(controls):
+                left = i * (width + gap) // len(controls)
+                right = (i+1) * (width + gap) // len(controls) - gap
+                button.rect = pygame.Rect(x + left, track.top, right-left, track.height)
+        buttons((self.b_run, self.b_step), .57)
+        self.b_all.rect = slot(.65)
+        self.b_values.rect = slot(.73)
+        buttons((self.b_reset, self.b_back), .90)
+        self.lang_rect = self.b_back.rect.copy()
+
+        # Two rows let the lecturer point to an entire plot from across the room.
+        left, right = int(u * 2.8), px - m - 30 if self.app.panel_open else w - 48
+        gutter = int(u * 3.2)
+        cell_w = (right - left - gutter) // 2
+        cell_h = (h - 2*m) // 2
+        self.axes, self.titles = [], []
+        for i in range(4):
+            cx, cy = left + (i % 2)*(cell_w + gutter), m + (i // 2)*cell_h
+            self.titles.append((cx, cy))
+            self.axes.append(Axes((cx, cy + int(u*2.15), cell_w, cell_h-int(u*4.25)), (0, 1), (-1, 1)))
+
     def layout(self, w, h):
         # Панель имеет фиксированное число рядов: оставляем место двум мини-графикам
         # на всех высотах, включая 1200 px, где старый порог прятал их при F11.
+        if self.lecture:
+            self._lecture_layout(w, h)
+            return
         u = max(10, h // 56)
         self.u = u
         m = int(u * 1.1)
@@ -564,20 +619,22 @@ class DemoScreen(Screen):
                                                               self.panel.right - 12 - pos[0], bold=True)
             draw_text(surf, text, pos, size, theme.FG, bold=True)
         super().draw(surf)
-        if self.lecture:
+        if self.lecture and self.readouts:
             lag, _ = self.current_lag()
             lag = lag or 0
             x, y = self.sample_pos
-            draw_text(surf, t("lecture_pairs"), (x, y), int(u * 1.05), bold=True)
+            draw_text(surf, t("short_sample"), (x, y), int(u * 1.05), bold=True)
             for i, line in enumerate((t("lecture_count", n=len(self.data)),
                                       t("lecture_lag", k=lag, pairs=len(self.data) - lag)), 1):
                 draw_text(surf, line, (x, y + int(i * u * 1.65)),
                           fit_text(line, int(u), self.panel.right - 12 - x))
-        self.portrait.draw(surf, self.cursor, self._cursor_range()[0])
-        self._draw_info(surf)
+        if self.readouts and not self.lecture:
+            self.portrait.draw(surf, self.cursor, self._cursor_range()[0])
+            self._draw_info(surf)
         self._draw_process(surf)
         self._draw_correlation(surf)
-        self._draw_status(surf)
+        if self.readouts:
+            self._draw_status(surf)
         if self.zoom_drag:
             _,a,b = self.zoom_drag
             rect = pygame.Rect(min(a[0],b[0]),min(a[1],b[1]),abs(b[0]-a[0]),abs(b[1]-a[1]))
@@ -590,7 +647,7 @@ class DemoScreen(Screen):
         if self.mode == "d":
             return str(lag)
         x = lag / S
-        return "0" if lag == 0 else f"{x:g}π"
+        return "0" if lag == 0 else theme.sig2(x) + "π"
 
     def _draw_info(self, surf):
         u = self.u
@@ -600,12 +657,12 @@ class DemoScreen(Screen):
         lines = []
         if lag is not None:
             key = "info_lecture" if self.lecture else "info_value_" + self.mode
-            lines.append(t(key, k=lag, tau=self._fmt_lag(lag), v=theme.num(self._value(lag)),
-                           t=theme.num(self.theory[lag])))
+            lines.append(t(key, k=lag, tau=self._fmt_lag(lag), v=theme.sig2(self._value(lag)),
+                           t=theme.sig2(self.theory[lag])))
         else:
             lines.append("")
-        lines.append(t("info_stats_" + self.mode, mean=theme.num(self.est.mean), var=theme.num(self.est.var),
-                       delta=theme.num(self.params.delta)))
+        lines.append(t("info_stats_" + self.mode, mean=theme.sig2(self.est.mean), var=theme.sig2(self.est.var),
+                       delta=theme.sig2(self.params.delta)))
 
         width = self.panel.right - 12 - x
         for line in lines:
@@ -622,7 +679,8 @@ class DemoScreen(Screen):
         points = [((i-offset)/self.unit, (values[i]-mean)/self.sigma if normalize else values[i])
                   for i in range(max(first,0),min(last,len(values)))]
         if self.mode == "d":
-            point_process(surf,ax,points,color,secondary=color==theme.SHIFTED,stems=stems)
+            point_process(surf,ax,points,color,secondary=color==theme.SHIFTED,stems=stems,
+                          marker_radius=round(self.u*.29) if self.lecture else None)
         else:
             curve_line(surf,color,False,[ax.point(x,y) for x,y in points])
 
@@ -636,27 +694,29 @@ class DemoScreen(Screen):
         xlabel = t("axis_n") if self.mode == "d" else t("axis_t")
         d = "d" if self.mode == "d" else "c"
         lag_now = self.shift
-        tau_text = self._fmt_lag(int(round(lag_now))) if self.mode == "d" else f"{lag_now / S:.2f}π"
+        tau_text = self._fmt_lag(int(round(lag_now))) if self.mode == "d" else theme.sig2(lag_now / S) + "π"
 
         # 1. исходная реализация
         ax = self.axes[0]
         ax.x0, ax.x1, ax.y0, ax.y1 = x0, x1, *ylim
-        draw_text(surf, t("p1_" + d), self.titles[0], int(u * 1.0), bold=True)
+        draw_text(surf, t("short_original" if self.lecture else "p1_" + d), self.titles[0], int(u * 1.0), bold=True)
         ax.frame(surf, fs, xlabel=xlabel)
         my = round(ax.py(self.est.mean))
         dashed_polyline(surf, theme.MUTED, [(ax.rect.x, my), (ax.rect.right, my)], dash=5, gap=4, width=1)
-        draw_text(surf, t("g_mean_" + d), (ax.rect.right - 4, my - 2), fs, theme.MUTED,
-                  anchor="bottomright")
+        if not self.lecture:
+            draw_text(surf, t("g_mean_" + d), (ax.rect.right - 4, my - 2), fs, theme.MUTED,
+                      anchor="bottomright")
         surf.set_clip(ax.rect.inflate(8, 8))
         self._draw_series(surf, ax, self.data, 0, start, start + length + 1, theme.PROCESS)
-        self._draw_cursor(surf, ax)
+        if self.readouts and not self.lecture:
+            self._draw_cursor(surf, ax)
         self._draw_pair_marker(surf,ax,False)
         surf.set_clip(None)
 
         # 2. сдвинутая копия
         ax = self.axes[1]
         ax.x0, ax.x1, ax.y0, ax.y1 = x0, x1, *ylim
-        key = "p2_d" if self.mode == "d" else "p2_c"
+        key = "short_copy" if self.lecture or not self.readouts else "p2_" + d
         draw_text(surf, t(key, k=tau_text, tau=tau_text), self.titles[1], int(u * 1.0), bold=True,
                   color=theme.SHIFTED)
         ax.frame(surf, fs, xlabel=xlabel)
@@ -673,7 +733,7 @@ class DemoScreen(Screen):
         ax.x0, ax.x1, ax.y0, ax.y1 = x0, x1, -lim, lim
         if self.zoom_ylim:
             ax.y0,ax.y1 = [(v-self.est.mean)/self.sigma for v in self.zoom_ylim]
-        draw_text(surf, t("p3_" + d), self.titles[2], int(u * 1.0), bold=True)
+        draw_text(surf, t("short_pairs" if self.lecture else "p3_" + d), self.titles[2], int(u * 1.0), bold=True)
         ax.frame(surf, fs, xlabel=xlabel)
         lag, alpha = self.current_lag()
         surf.set_clip(ax.rect)
@@ -687,12 +747,16 @@ class DemoScreen(Screen):
                 bar_w = min(round(2*config.window.process_marker_radius),bar_w)
             step = max(1, int(n_vis / ax.rect.width))
             zero = ax.py(0)
-            stage, active, count, _ = self._stage()
+            stage = self._stage()
             indices = range(start, min(start+length+1,len(c)-lag),step)
-            if self.explain and self.phase is not None and count is not None:
-                indices = self.preview[:count]
+            if stage.count is not None:
+                indices = self.preview[:stage.count]
             for i in indices:
                 prod = c[i] * c[i + lag] / var
+                if i == stage.active or (stage.name == "average" and i not in self.preview):
+                    prod *= stage.product_growth
+                if prod == 0:
+                    continue
                 px = ax.px(i / self.unit)
                 py = ax.py(ax.clip_y(prod))
                 color = theme.POSITIVE if prod >= 0 else theme.NEGATIVE
@@ -706,8 +770,8 @@ class DemoScreen(Screen):
         first = start + int(lag_now)
         self._draw_series(surf, ax, self.data, lag_now, first, first + length + 2, theme.SHIFTED, normalize=True,
                           stems=False)
-        if self.explain and self.phase is not None:
-            stage,active,_,_ = self._stage()
+        if self.readouts and self.explain and self.phase is not None:
+            active = self._stage().active
             if active is not None:
                 x = active/self.unit
                 y1 = self.est.centered[active]/self.sigma
@@ -717,26 +781,30 @@ class DemoScreen(Screen):
         surf.set_clip(None)
         items = [("circle", theme.PROCESS, t("legend_orig")), ("diamond", theme.SHIFTED, t("legend_shift")),
                  ("rect", theme.POSITIVE, t("legend_pos")), ("rect", theme.NEGATIVE, t("legend_neg"))]
-        draw_legend(surf, items, ax.rect.right - 6, ax.rect.y + 5, fs)
+        if not self.lecture:
+            draw_legend(surf, items, ax.rect.right - 6, ax.rect.y + 5, fs)
 
     def _draw_status(self, surf):
         lag, _ = self.current_lag()
         if lag is not None:
-            stage,active,_,_ = self._stage()
-            if self.explain and self.phase is not None and stage in ("pair","product"):
+            stage = self._stage()
+            if stage.active is not None:
+                active = stage.active
                 product = self.est.centered[active]*self.est.centered[active+lag]/max(self.est.var,1e-30)
-                txt = t("explain_"+stage, n=active, value=theme.num(product))
-            elif self.explain and self.phase is not None and stage == "shift":
+                key = ("short_" if self.lecture else "explain_") + stage.name
+                txt = t(key, n=active, value=theme.sig2(product))
+            elif stage.name == "shift":
                 txt = t("explain_shift")
             else:
-                txt = t("explain_full", n=len(self.data)-lag, value=theme.num(self._value(lag)))
+                key = "short_rho" if self.lecture else "explain_full"
+                txt = t(key, k=lag, n=len(self.data)-lag, value=theme.sig2(self._value(lag)))
             size = fit_text(txt,int(self.u*.95),self.status_rect.width,bold=True)
             draw_text(surf,txt,self.status_rect.midleft,size,theme.FG,anchor="midleft",bold=True)
 
     def _draw_pair_marker(self, surf, ax, shifted):
-        if not self.explain or self.phase is None:
+        if not self.readouts or not self.explain or self.phase is None:
             return
-        _,active,_,_ = self._stage()
+        active = self._stage().active
         if active is None:
             return
         lag = self.lags[self.built] if shifted else 0
@@ -775,7 +843,7 @@ class DemoScreen(Screen):
         xmax = self.lags[-1] / self.unit
         ax.x0, ax.x1, ax.y0, ax.y1 = -0.5 * self.lags[1] / self.unit, xmax + 0.5 * self.lags[1] / self.unit, -1.05, 1.05
         d = "d" if self.mode == "d" else "c"
-        draw_text(surf, t("p4_" + d), self.titles[3], int(u * 1.0), bold=True)
+        draw_text(surf, t("short_result" if self.lecture else "p4_" + d), self.titles[3], int(u * 1.0), bold=True)
         ax.frame(surf, fs, xlabel=t("axis_k") if self.mode == "d" else t("axis_tau"), yticks=4)
         spacing = ax.px(self.lags[1] / self.unit) - ax.px(0)
         bw = max(2, int(spacing * 0.6))
@@ -787,15 +855,17 @@ class DemoScreen(Screen):
             top, bot = min(py, zero), max(py, zero)
             pygame.draw.rect(surf, color, (int(px - bw / 2), int(top), bw, max(1, int(bot - top))))
 
+        highlighted = self.lags[self.built - 1] if self.built > 1 and self.phase is None and not self.filling else None
         for lag in self.lags[:self.built]:
-            bar(lag, self._value(lag), theme.BAR)
+            bar(lag, self._value(lag), theme.BAR_CURRENT if lag == highlighted else theme.BAR)
         if self.phase is not None:
             lag = self.lags[self.built]
-            grow = self._stage()[3]
+            grow = self._stage().bar_growth
             if grow > 0:
                 bar(lag, self._value(lag) * grow, theme.BAR_CURRENT)
-            px = ax.px(self.shift / self.unit)
-            graph_line(surf, theme.SHIFTED, (px, ax.rect.y), (px, ax.rect.bottom), 1)
+            if self.readouts:
+                px = ax.px(self.shift / self.unit)
+                graph_line(surf, theme.SHIFTED, (px, ax.rect.y), (px, ax.rect.bottom), 1)
 
         # теория
         if self.lecture:
@@ -823,10 +893,6 @@ class DemoScreen(Screen):
             self._set_preset(preset)
         if build:
             self._build_all()
-        for _ in range(steps):
-            self._begin_step()
-            self._finish_step()
-        if steps:
-            self._begin_step()
-            self.phase = 0.85
-            self.shift = float(self.lags[self.built])
+        else:
+            for _ in range(min(steps, len(self.lags) - self.built)):
+                self._step_click()

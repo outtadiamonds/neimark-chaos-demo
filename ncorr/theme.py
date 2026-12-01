@@ -1,4 +1,5 @@
 """Цвета и размеры в духе демонстраций cmcstatphys: белый фон, чёрные линии, серые кнопки."""
+from decimal import Decimal, ROUND_HALF_UP
 BG = (255, 255, 255)
 FG = (0, 0, 0)
 MUTED = (85, 85, 85)
@@ -39,3 +40,17 @@ def num(x, digits=3):
     if s.startswith("-") and s.strip("-0.") != "":
         return "−" + s[1:]
     return s.lstrip("-")
+
+
+def sig2(value):
+    """Two significant figures for physical readouts; never round the model state."""
+    number = Decimal(str(value))
+    if not number:
+        return "0"
+    quantum = Decimal(1).scaleb(number.adjusted() - 1)
+    rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
+    exponent = rounded.adjusted()
+    if exponent < -3 or exponent >= 3:
+        power = str(exponent).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+        return f"{rounded.scaleb(-exponent):.1f}×10{power}".replace("-", "−")
+    return f"{rounded:.{max(0, 1-exponent)}f}".replace("-", "−")

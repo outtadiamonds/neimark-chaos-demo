@@ -20,22 +20,18 @@ class DemoPresentationTest(unittest.TestCase):
         self.screen = DemoScreen(SimpleNamespace(tabs=tabs, panel_open=True))
         self.screen.layout(1366, 768)
 
-    def test_explanation_waits_when_paused_and_steps_through_pairs(self):
+    def test_step_finishes_current_lag_and_stays_paused(self):
         s = self.screen
+        s._toggle_run()
+        s.update(0)
+        s.update(.2)
+        self.assertIsNotNone(s.phase)
         s._step_click()
         s.update(100)
-        self.assertEqual(s.phase, 0)
-        s._step_click()
-        self.assertEqual(s._stage()[:2], ("pair", 0))
-        s._step_click()
-        self.assertEqual(s._stage()[:3], ("product", 0, 1))
-        self.assertEqual(s.built, 0)
-        for _ in range(2*config.demo.preview_pairs+2):
-            if s.built:
-                break
-            s._step_click()
-        self.assertEqual(s.built, 1)
-        self.assertEqual(s._value(0), 1)
+        self.assertIsNone(s.phase)
+        self.assertFalse(s.running)
+        self.assertEqual(s.built, 2)
+        self.assertEqual(s.current_lag(), (1, 1.0))
 
     def test_auto_explanation_respects_speed_for_stage_and_cursor(self):
         s = self.screen
@@ -101,7 +97,7 @@ class DemoPresentationTest(unittest.TestCase):
         s.test_setup(steps=3)
         lag,_ = s.current_lag()
         self.assertEqual(s.shift,lag)
-        self.assertEqual(s.built,3)
+        self.assertEqual((s.built, lag, s.phase), (4, 3, None))
 
     def test_loupe_events_select_without_panning(self):
         s = self.screen

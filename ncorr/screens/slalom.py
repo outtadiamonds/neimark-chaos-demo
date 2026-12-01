@@ -32,7 +32,7 @@ class SlalomScreen(Screen):
     def _move_label(i):
         label = f"{i + 1}   {t(CHOICES[i])}"
         if i:
-            label += f"   (−{KICKS[i].h:g})"
+            label += f"   (−{theme.sig2(KICKS[i].h)})"
         return label
 
     def enter(self):
@@ -180,7 +180,7 @@ class SlalomScreen(Screen):
                 draw_text(surf, text, self.moves[n].rect.midleft, fit_text(text, int(u * 1.45), side.width),
                           theme.POSITIVE if hit else theme.NEGATIVE, anchor="midleft")
         x, v = run.position
-        draw_text(surf, f"x = {theme.num(x, 2)}     v = {theme.num(v, 2)}", (side.left, int(h * .73)),
+        draw_text(surf, f"x = {theme.sig2(x)}     v = {theme.sig2(v)}", (side.left, int(h * .73)),
                   int(u * 1.2))
         if run.results:
             result = t("slalom_hit" if run.results[-1] else "slalom_miss", n=len(run.results))

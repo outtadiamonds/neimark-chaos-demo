@@ -63,11 +63,13 @@ class App:
         self.bw_button = Button(lambda: t("bw_color") if self.monochrome else t("bw_on"), self._toggle_bw)
         self.lang_button = Button(lambda: t("lang_switch"), self._toggle_lang)
         # Две вкладки демонстрации; переключатель общий, его кладут в свои widgets оба экрана
-        self.tabs = Segmented([("motion", lambda: t("tab_motion")), ("demo", lambda: t("tab_corr"))],
+        self.tabs = Segmented([("motion", lambda: t("short_motion" if self.lecture else "tab_motion")),
+                               ("demo", lambda: t("short_corr" if self.lecture else "tab_corr"))],
                               "motion", self._switch_tab)
         self.panel_open = True
         self.panel_toggle = Button(lambda: "›" if self.panel_open else "‹", self._toggle_panel)
         self.lecture = False
+        self.readouts = {True: False, False: True}
         self._create_screens()
         self.active = "menu"
         self.running = True
@@ -145,7 +147,7 @@ class App:
         u = theme.unit(h)
         tabs = getattr(self.screens[self.active], "tabs_rect", None)
         if tabs is not None:
-            self.tabs.font_size = int(u * 1.1)
+            self.tabs.font_size = int(u * (1.55 if self.lecture else 1.1))
             self.tabs.layout(tabs)
         rect = getattr(self.screens[self.active], "lang_rect", None)
         if rect is None:

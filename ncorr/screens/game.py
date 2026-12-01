@@ -1,4 +1,5 @@
 """Предсказание удара при следующем прохождении равновесия."""
+from fractions import Fraction
 import math
 import random
 
@@ -108,8 +109,8 @@ class KickGame(Screen):
         line(t("game_title"), 0.04, self.fs * 2, bold=True)
         line(t("game_score" if finished else "game_round", n=self.index + 1,
                total=len(self.trials), score=self.score), 0.12, self.fs, color=theme.MUTED)
-        line(t("game_question", y=f"{half.y:g}"), 0.19, self.fs, bold=True)
-        line(t("game_rule", s=f"{self.params.s:g}", a=f"{nm.A:g}"), 0.25, self.fs)
+        line(t("game_question", y=theme.sig2(half.y)), 0.19, self.fs, bold=True)
+        line(t("game_rule", s=str(Fraction(self.params.s).limit_denominator()), a=theme.sig2(nm.A)), 0.25, self.fs)
         ax = self.ax
         ax.frame(surf, self.fs, xticks=5, yticks=4, xlabel="t / π")
         draw_text(surf, "v", (ax.rect.left + 4, ax.rect.top + 2), self.fs)
@@ -128,8 +129,8 @@ class KickGame(Screen):
             point_marker(surf, theme.PROCESS, before, 5)
             if half.hit:
                 point_marker(surf, theme.NEGATIVE, after, 5)
-            outcome = t("game_hit", h=f"{self.params.h:g}") if half.hit else t("game_miss")
+            outcome = t("game_hit", h=theme.sig2(self.params.h)) if half.hit else t("game_miss")
             line(t("game_result", feedback=t("game_correct" if self.correct else "game_wrong"),
-                   before=f"{half.before:g}", compare="≥" if half.hit else "<", a=f"{nm.A:g}",
-                   outcome=outcome, after=f"{half.after:g}"), 0.76, self.fs, bold=True)
+                   before=theme.sig2(half.before), compare="≥" if half.hit else "<", a=theme.sig2(nm.A),
+                   outcome=outcome, after=theme.sig2(half.after)), 0.76, self.fs, bold=True)
         super().draw(surf)

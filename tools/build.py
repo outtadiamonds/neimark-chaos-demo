@@ -37,7 +37,19 @@ def tests():
 
 def theory():
     run([PY, os.path.join("tools", "make_figures.py")])
+    run([PY, os.path.join("tools", "make_guide_images.py")])
     run([PY, os.path.join("tools", "build_theory.py")])
+
+
+def replace_when_ready(src, dst):
+    for attempt in range(10):
+        try:
+            os.replace(src, dst)
+            return dst
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
 
 
 def copy_atomic(src, dst):
@@ -50,14 +62,7 @@ def copy_atomic(src, dst):
     os.close(handle)
     try:
         shutil.copy2(src, staged)
-        for attempt in range(10):
-            try:
-                os.replace(staged, dst)
-                return dst
-            except PermissionError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.2)
+        return replace_when_ready(staged, dst)
     finally:
         if os.path.exists(staged):
             os.remove(staged)
@@ -101,7 +106,7 @@ def windows(check):
         shutil.copytree(apps, target, dirs_exist_ok=True, copy_function=copy_atomic)
         for name in (NAME, NAME + "-dev"):
             archive = name + "-windows-x64.zip"
-            os.replace(os.path.join(stage, archive), os.path.join(ROOT, "dist", archive))
+            replace_when_ready(os.path.join(stage, archive), os.path.join(ROOT, "dist", archive))
     if check:
         exe = os.path.join(ROOT, "dist", "windows", NAME, NAME + ".exe")
         shot = os.path.join(ROOT, "build", "check-windows.png")

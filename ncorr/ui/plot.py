@@ -124,7 +124,7 @@ class Axes:
         while y <= self.y1 + 1e-9:
             py = round(self.py(y))
             graph_line(surf, theme.GRID, (r.x + 1, py), (r.right, py))
-            label = yfmt(y) if yfmt else theme.num(y, 1 if ys < 1 else 0)
+            label = yfmt(y) if yfmt else theme.sig2(0 if abs(y) < ys * 1e-8 else y)
             draw_text(surf, label, (r.x - 5, py), font_size, theme.MUTED, anchor="midright")
             y += ys
         if zero and self.y0 < 0 < self.y1:

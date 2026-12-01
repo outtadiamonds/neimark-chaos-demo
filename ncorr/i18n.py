@@ -8,6 +8,23 @@ OVERRIDES = {"ru": {}, "en": {}}  # надписи, изменённые в ре
 TRACE = None  # в режиме разработчика: [(готовый текст, ключ)] за кадр — чтобы знать, какой ключ где нарисован
 
 STRINGS = {
+    "show_values": ("Показать значения", "Show readings"),
+    "hide_values": ("Скрыть значения", "Hide readings"),
+    "short_motion": ("Движение", "Motion"),
+    "short_corr": ("Корреляция", "Correlation"),
+    "short_twin": ("Разница на старте ε", "Starting offset ε"),
+    "short_phase": ("Фазовая траектория", "Phase trajectory"),
+    "short_time": ("Скорость v(t)", "Velocity v(t)"),
+    "short_twins": ("Скорости в середине пружины", "Velocities at centre crossings"),
+    "short_original": ("Исходный ряд", "Original series"),
+    "short_copy": ("Сдвинутая копия", "Shifted copy"),
+    "short_pairs": ("Вклады пар", "Pair contributions"),
+    "short_result": ("Корреляция R(k)/R(0)", "Correlation R(k)/R(0)"),
+    "short_sample": ("Выборка", "Sample"),
+    "short_pair": ("Сравниваем пару {n}", "Compare pair {n}"),
+    "short_product": ("Вклад пары {n}: {value}", "Pair {n}: {value}"),
+    "short_rho": ("R({k}) / R(0) = {value}", "R({k}) / R(0) = {value}"),
+    "short_split": ("Расхождение на шаге {n}", "Split at step {n}"),
     "advanced": ("Продвинутый режим", "Advanced mode"),
     "games": ("Игры", "Games"),
     "slalom_title": ("Фазовый слалом", "Phase slalom"),

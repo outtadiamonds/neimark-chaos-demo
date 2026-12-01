@@ -23,7 +23,7 @@ from ..physics import neimark as nm
 from ..ui import plot
 from ..ui.plot import Axes, point_marker, graph_line, graph_lines, curve_line, fading_trail, trail_color, boxed_text, dashed_polyline, label_box
 from ..ui.widgets import Button, Segmented, Slider, draw_text, fit_text, remember_text
-from .base import Screen
+from .base import ExperimentScreen
 from .demo import draw_legend
 
 # Числа берутся из assets/config.json (раздел "motion", см. config.py); refresh() перечитывает их
@@ -53,7 +53,7 @@ def refresh():
 def eps_label(eps):
     """10⁻⁵ для степеней десяти, иначе число как есть."""
     k = math.log10(eps)
-    return f"10{superscript(round(k))}" if abs(k - round(k)) < 1e-9 else f"{eps:g}"
+    return f"10{superscript(round(k))}" if abs(k - round(k)) < 1e-9 else theme.sig2(eps)
 
 
 refresh()
@@ -70,10 +70,10 @@ def curve(half, delta, upto=math.pi):
 
 
 def fmt_speed(v):
-    return f"× {v:.2g}" if v < 10 else "× " + f"{int(round(v, -1 if v < 1000 else -2)):,}".replace(",", " ")
+    return "× " + theme.sig2(v)
 
 
-class MotionScreen(Screen):
+class MotionScreen(ExperimentScreen):
     # графики, которые можно двигать в режиме разработчика: имя → (оси, заголовок)
     GRAPHS = {
         "oscillator": ("osc_rect", "osc_title"),
@@ -84,8 +84,7 @@ class MotionScreen(Screen):
     }
 
     def __init__(self, app, lecture=False):
-        super().__init__(app)
-        self.lecture = lecture
+        super().__init__(app, lecture)
         if lecture:
             self.GRAPHS = {key: graph for key, graph in self.GRAPHS.items() if key != "map"}
         self.scenario = "H"
@@ -97,8 +96,8 @@ class MotionScreen(Screen):
         self.twin_key = str(default) if str(default) in TWINS else "off"
         if lecture:
             self.twin_key = min(TWINS, key=TWINS.get, default="off")
-            self.speed = max(config.motion.speed_min, min(4.0, config.motion.speed_max))
-        self.show_projection = True
+            self.speed = max(config.motion.speed_min, min(0.5, config.motion.speed_max))
+        self.show_projection = not lecture
         self.show_sections = True
         self.flash = 0.0
         self._synced = (p.gamma, p.h)  # параметры, последний раз переданные на вкладку корреляции
@@ -109,9 +108,9 @@ class MotionScreen(Screen):
                                  None, self._set_scenario)
         c = config.motion
         self.s_gamma = Slider(lambda: t("gamma"), c.gamma_min, c.gamma_max, p.gamma, self._on_gamma,
-                              fmt=lambda v: f"{v:.3f}")
-        self.s_h = Slider(lambda: t("h"), c.h_min, c.h_max, p.h, self._on_h, fmt=lambda v: f"{v:.3f}")
-        self.s_v0 = Slider(lambda: t("v0"), c.v0_min, c.v0_max, v0, self._on_v0, fmt=lambda v: theme.num(v, 2))
+                              fmt=theme.sig2)
+        self.s_h = Slider(lambda: t("h"), c.h_min, c.h_max, p.h, self._on_h, fmt=theme.sig2)
+        self.s_v0 = Slider(lambda: t("v0"), c.v0_min, c.v0_max, v0, self._on_v0, fmt=theme.sig2)
         options = [("off", lambda: t("twin_off"))] + [(key, lambda e=eps: eps_label(e)) for key, eps in TWINS.items()]
         self.twin_sel = Segmented(options, self.twin_key, self._set_twin)
         self.s_speed = Slider(lambda: t("speed"), c.speed_min, c.speed_max, self.speed, self._on_speed, log=True,
@@ -123,7 +122,7 @@ class MotionScreen(Screen):
         self.b_sect = Button(lambda: t("sections"), self._toggle_sections)
         self.b_back = Button(lambda: t("back"), lambda: app.show("menu"))
         self.widgets = [app.tabs, self.sc_row1, self.sc_row2, self.s_gamma, self.s_h, self.s_v0, self.twin_sel,
-                        self.s_speed, self.b_run, self.b_step, self.b_reset, self.b_proj, self.b_sect, self.b_back]
+                        self.s_speed, self.b_run, self.b_step, self.b_reset, self.b_proj, self.b_sect, self.b_values, self.b_back]
         for control in (self.sc_row2, self.s_gamma, self.s_h, self.s_v0):
             control.visible = not lecture
         self._reset()
@@ -152,7 +151,7 @@ class MotionScreen(Screen):
         self._record(self.motion.crossings)
 
     def enter(self):
-        self.running = not self.motion.escaped
+        self.running = not self.lecture and not self.motion.escaped
 
     def _set_scenario(self, name):
         self.scenario = name
@@ -162,7 +161,8 @@ class MotionScreen(Screen):
         self.params, self.v0 = p, v0
         self.s_gamma.value, self.s_h.value, self.s_v0.value = p.gamma, p.h, v0
         self._reset()
-        self.running = True
+        if not self.lecture:
+            self.running = True
 
     def _custom(self):
         self.scenario = None
@@ -323,7 +323,7 @@ class MotionScreen(Screen):
     # ---------- раскладка ----------
 
     def layout(self, w, h):
-        u = theme.unit(h)
+        u = round(theme.unit(h) * 1.5) if self.lecture else theme.unit(h)
         self.u = u
         m = int(u * 1.1)
         pw = int(max(w * 0.25, 300))
@@ -331,71 +331,21 @@ class MotionScreen(Screen):
         self.panel = pygame.Rect(px, m, pw, h - 2 * m)
         fs = int(u * 1.05)
         for wdg in (self.sc_row1, self.sc_row2, self.twin_sel, self.b_run, self.b_step, self.b_reset,
-                    self.b_proj, self.b_sect, self.b_back):
+                    self.b_proj, self.b_sect, self.b_values, self.b_back):
             wdg.font_size = fs
         for s in (self.s_gamma, self.s_h, self.s_v0, self.s_speed):
             s.font_size = int(u * 0.95)
 
-        x, width = px + 12, pw - 24
-        row = int(u * 2.1)
-        gap = int(u * 0.5)
-        slider_h = int(u * 2.8)
-        label_h = int(u * 1.5)
-        self.labels = []
-        y = m + 10
-        self.tabs_rect = pygame.Rect(x, y, width, int(u * 2.3))  # переключатель вкладок ставит App
-        y += self.tabs_rect.height + gap * 3
-
-        def section(key):
-            nonlocal y
-            self.labels.append((key, (x, y)))
-            y += label_h
-
-        section("sec_scenario")
-        self.sc_row1.layout((x, y, width, row))
-        y += row + gap
-        if not self.lecture:
-            self.sc_row2.layout((x, y, width, row))
-            y += row + gap * 2
-            section("sec_params")
-            for s in (self.s_gamma, self.s_h, self.s_v0):
-                s.layout((x, y, width, slider_h))
-                y += slider_h + gap
-        y += gap
-        section("sec_twin")
-        self.twin_sel.layout((x, y, width, row))
-        y += row + gap * 2
-        self.formula_pos = (x, y)
-        self.crossing_pos = (x, y + 3 * gap)
-
-        # снизу вверх: язык и «Назад», строки информации, кнопки, скорость
-        bottom = self.panel.bottom - 10
-        half = width // 2
-        self.b_back.rect = pygame.Rect(x, bottom - row, width, row)
-        self.lang_rect = pygame.Rect(x, bottom - row, half - 4, row)
-        info_lines = 3
-        line_h = int(u * 1.3)
-        y2 = bottom - row - gap * 2 - line_h * info_lines
-        self.info_pos = (x, y2)
-        y2 -= gap * 2 + row
-        self.b_proj.rect = pygame.Rect(x, y2, half - 3, row)
-        self.b_sect.rect = pygame.Rect(x + half + 3, y2, width - half - 3, row)
-        y2 -= gap + row
-        bw = (width - 12) // 3
-        self.b_run.rect = pygame.Rect(x, y2, bw, row)
-        self.b_step.rect = pygame.Rect(x + bw + 6, y2, bw, row)
-        self.b_reset.rect = pygame.Rect(x + 2 * (bw + 6), y2, width - 2 * (bw + 6), row)
-        y2 -= gap + slider_h
-        self.s_speed.layout((x, y2, width, slider_h))
-        y2 -= label_h + gap
-        self.labels.append(("sec_run", (x, y2)))
-        self.formula_visible = y2 - self.formula_pos[1] > u * 3.5
+        if self.lecture:
+            self._lecture_controls(h)
+        else:
+            self._advanced_controls()
 
         # слева три ряда: осциллятор; фазовая плоскость + v(t); отображение + две траектории
         lx = m + int(u * 3.2)
         lw = (px - m - lx - 30) if self.app.panel_open else (w - 48 - lx)
         title_h, ticks_h, pgap = int(u * 1.5), int(u * 1.5), int(u * 0.6)
-        legend_h = int(u * 1.65)
+        legend_h = 0 if self.lecture else int(u * 1.65)
         free = h - 2 * m - 3 * title_h - legend_h - 2 * ticks_h - 2 * pgap - int(u * 0.5)
         h0 = int(free * 0.18)
         h1 = int(free * 0.40)
@@ -427,6 +377,85 @@ class MotionScreen(Screen):
         # Один высокий график; подпись и легенда вынесены за область данных.
         self.seq_ax = Axes((x2, data_top, w2, data_height), (0, 1), (-1, 1))
 
+    def _lecture_controls(self, h):
+        u = self.u
+        x, width = self.panel.x + 12, self.panel.width - 24
+        gap, row = max(4, u // 3), round(h * .058)
+        def slot(fraction, height=row):
+            return pygame.Rect(x, round(h * fraction), width, height)
+        self.tabs_rect = slot(.036)
+        self.sc_row1.layout(slot(.154))
+        self.twin_sel.layout(slot(.292))
+        self.labels = [("sec_scenario", (x, int(h*.11))), ("short_twin", (x, int(h*.246)))]
+        self.crossing_pos = (x, int(h * .38))
+        self.info_pos = (x, int(h * .475))
+        self.s_speed.layout(slot(.57, int(h * .077)))
+        for controls, fraction in (((self.b_run, self.b_step, self.b_reset), .659),
+                                   ((self.b_proj, self.b_sect), .741)):
+            for i, button in enumerate(controls):
+                left = i * (width + gap) // len(controls)
+                right = (i+1) * (width + gap) // len(controls) - gap
+                button.rect = pygame.Rect(x + left, round(h*fraction), right-left, row)
+        self.b_values.rect = slot(.833)
+        self.b_back.rect = slot(.912)
+        self.lang_rect = self.b_back.rect.copy()
+
+    def _advanced_controls(self):
+        u, m = self.u, self.panel.top
+        x, width = self.panel.x + 12, self.panel.width - 24
+        row = int(u * 2.1)
+        gap = int(u * 0.5)
+        slider_h = int(u * 2.8)
+        label_h = int(u * 1.5)
+        self.labels = []
+        y = m + 10
+        self.tabs_rect = pygame.Rect(x, y, width, int(u * 2.3))  # переключатель вкладок ставит App
+        y += self.tabs_rect.height + gap * 3
+
+        def section(key):
+            nonlocal y
+            self.labels.append((key, (x, y)))
+            y += label_h
+
+        section("sec_scenario")
+        self.sc_row1.layout((x, y, width, row))
+        y += row + gap
+        self.sc_row2.layout((x, y, width, row))
+        y += row + gap * 2
+        section("sec_params")
+        for s in (self.s_gamma, self.s_h, self.s_v0):
+            s.layout((x, y, width, slider_h))
+            y += slider_h + gap
+        y += gap
+        section("sec_twin")
+        self.twin_sel.layout((x, y, width, row))
+        y += row + gap * 2
+        self.formula_pos = (x, y)
+        self.crossing_pos = (x, y + 3 * gap)
+
+        # снизу вверх: язык и «Назад», строки информации, кнопки, скорость
+        bottom = self.panel.bottom - 10
+        half = width // 2
+        self.b_back.rect = pygame.Rect(x, bottom - row, width, row)
+        self.lang_rect = pygame.Rect(x, bottom - row, half - 4, row)
+        info_lines = 3
+        line_h = int(u * 1.3)
+        y2 = bottom - row - gap * 2 - line_h * info_lines
+        self.info_pos = (x, y2)
+        y2 -= gap * 2 + row
+        self.b_proj.rect = pygame.Rect(x, y2, half - 3, row)
+        self.b_sect.rect = pygame.Rect(x + half + 3, y2, width - half - 3, row)
+        y2 -= gap + row
+        bw = (width - 12) // 3
+        self.b_run.rect = pygame.Rect(x, y2, bw, row)
+        self.b_step.rect = pygame.Rect(x + bw + 6, y2, bw, row)
+        self.b_reset.rect = pygame.Rect(x + 2 * (bw + 6), y2, width - 2 * (bw + 6), row)
+        y2 -= gap + slider_h
+        self.s_speed.layout((x, y2, width, slider_h))
+        y2 -= label_h + gap
+        self.labels.append(("sec_run", (x, y2)))
+        self.formula_visible = y2 - self.formula_pos[1] > u * 3.5
+
     # ---------- рисование ----------
 
     def draw(self, surf):
@@ -441,17 +470,19 @@ class MotionScreen(Screen):
         self.b_proj.selected = self.show_projection
         self.b_sect.selected = self.show_sections
         super().draw(surf)
-        if self.lecture:
+        if self.lecture and self.readouts:
             x, y = self.crossing_pos
-            draw_text(surf, t("last_crossing"), (x, y), int(u * 1.05), bold=True)
+            header = t("last_crossing")
+            draw_text(surf, header, (x, y), fit_text(header, int(u * 1.05), self.panel.right - 12 - x, bold=True), bold=True)
             label = t("first_crossing")
             if self.motion.crossings:
                 half = self.motion.halves[-2]
-                label = t("crossing_result", before=theme.num(half.before), after=theme.num(half.after),
+                label = t("crossing_result", before=theme.sig2(half.before), after=theme.sig2(half.after),
                           outcome=t("crossing_hit" if half.hit else "crossing_miss"))
             draw_text(surf, label, (x, y + int(u * 1.8)),
                       fit_text(label, int(u), self.panel.right - 12 - x))
-        self._draw_info(surf)
+        if self.readouts:
+            self._draw_info(surf)
         self._draw_oscillator(surf)
         self._draw_phase(surf)
         self._draw_timeline(surf)
@@ -510,7 +541,7 @@ class MotionScreen(Screen):
         else:
             region = t("region_in_anomalous") if p.h > nm.A else t("region_in_normal")
         lines = [
-            t("state_line", t=f"{mo.t:.2f}", x=theme.num(x), v=theme.num(v)),
+            t("state_line", t=theme.sig2(mo.t), x=theme.sig2(x), v=theme.sig2(v)),
             t("count_line", n=mo.crossings, hits=mo.hits),
         ]
         if not self.lecture:
@@ -538,22 +569,24 @@ class MotionScreen(Screen):
                  ("rect", theme.PROCESS, t("lg_section_short"))]
         if self.twin:
             items.append(("rect", theme.TWIN, t("lg_twin")))
-        draw_legend(surf, items, r.right, self.osc_title[1] + self.title_h, int(u * 0.85))
+        if not self.lecture:
+            draw_legend(surf, items, r.right, self.osc_title[1] + self.title_h, int(u * 0.85))
         x, v = self.motion.state()
         cx = r.centerx
         cy = r.y + int(r.height * 0.45)
         left, right = r.x + int(u * 2), r.right - int(u * 1)
         scale = (right - left) * 0.38 / self.ext
         size, spring = self._oscillator_sizes()
-        draw_text(surf, t("motion_scale", scale=f"{self.ext / self.initial_ext:.2f}"),
-                  (r.x, r.bottom), int(u * 0.85), theme.MUTED, anchor="bottomleft")
+        if self.readouts and not self.lecture:
+            draw_text(surf, t("motion_scale", scale=theme.sig2(self.ext / self.initial_ext)),
+                      (r.x, r.bottom), int(u * 0.85), theme.MUTED, anchor="bottomleft")
         rail = min(cy + int(u * 1.6), r.bottom - int(u * 1.2))
         graph_line(surf, theme.AXIS, (left, rail), (right, rail), 2)
         fs = int(u * 0.85)
-        for i in (-2, -1, 0, 1, 2):
+        for i in ((-2, 0, 2) if self.lecture else (-2, -1, 0, 1, 2)):
             tx = cx + i * self.ext / 2 * scale
             graph_line(surf, theme.AXIS, (tx, rail - 4), (tx, rail + 4))
-            draw_text(surf, theme.num(i * self.ext / 2, 2) if i else "0", (tx, rail + 4), fs, theme.MUTED,
+            draw_text(surf, theme.sig2(i * self.ext / 2) if i else "0", (tx, rail + 4), fs, theme.MUTED,
                       anchor="midtop")
         draw_text(surf, t("g_x"), (right, rail + 4), fs, theme.MUTED, anchor="topright")
         dashed_polyline(surf, theme.MUTED, [(cx, r.y + 2), (cx, rail)], dash=4, gap=4, width=1)
@@ -579,7 +612,7 @@ class MotionScreen(Screen):
             pygame.draw.rect(surf, theme.TWIN, (tx - size / 2 - 3, cy - size / 2 - 3, size + 6, size + 6), 2,
                              border_radius=7)
         # груз; при ударе вспыхивает красным
-        hit = self.flash > 0.15
+        hit = self.readouts and self.flash > 0.15
         color = theme.NEGATIVE if hit else theme.PROCESS
         pygame.draw.rect(surf, color, (bx - size / 2, cy - size / 2, size, size), border_radius=6)
         # стрелка скорости над грузом
@@ -590,7 +623,8 @@ class MotionScreen(Screen):
             sign = 1 if length > 0 else -1
             graph_line(surf, color, (bx, ay), (tip, ay), 3)
             pygame.draw.polygon(surf, color, [(tip, ay), (tip - sign * 9, ay - 5), (tip - sign * 9, ay + 5)])
-            draw_text(surf, t("g_v"), (tip + sign * 6, ay), fs, color, anchor="midleft" if sign > 0 else "midright")
+            if self.readouts or not self.lecture:
+                draw_text(surf, t("g_v"), (tip + sign * 6, ay), fs, color, anchor="midleft" if sign > 0 else "midright")
         if hit:
             radius = size * 0.7 + (1 - self.flash) * u * 2.5
             ring = pygame.Surface((radius * 2 + 4, radius * 2 + 4), pygame.SRCALPHA)
@@ -605,7 +639,7 @@ class MotionScreen(Screen):
         ax = self.phase_ax
         e = self.ext
         ax.x0, ax.x1, ax.y0, ax.y1 = -e, e, -e, e
-        self._title(surf, "m_phase", self.phase_title, self.time_title[0] - u)
+        self._title(surf, "short_phase" if self.lecture else "m_phase", self.phase_title, self.time_title[0] - u)
         ax.frame(surf, int(u * 0.85), xticks=4, yticks=4, xlabel=t("g_x"))
         graph_line(surf, theme.AXIS, (ax.px(0), ax.rect.y), (ax.px(0), ax.rect.bottom))
         ay = ax.py(nm.A)
@@ -636,10 +670,12 @@ class MotionScreen(Screen):
         if self.show_sections:
             for half in halves:
                 age = (mo.t - half.t0) / math.pi
-                point_marker(surf, trail_color(theme.PROCESS, age, PHASE_TRAIL), ax.point(0, half.y), 2)
-        if tw and not tw.escaped:
-            point_marker(surf, theme.TWIN, ax.point(*tw.state()), 8, 2)
-        point_marker(surf, theme.CURSOR, ax.point(*mo.state()), 6)
+                point_marker(surf, trail_color(theme.PROCESS, age, PHASE_TRAIL), ax.point(0, half.y),
+                             max(3, round(u*.23)) if self.lecture else 2)
+        if self.readouts or self.show_projection:
+            if tw and not tw.escaped:
+                point_marker(surf, theme.TWIN, ax.point(*tw.state()), 8, 2)
+            point_marker(surf, theme.CURSOR, ax.point(*mo.state()), 6)
         surf.set_clip(None)
         draw_text(surf, t("g_v"), (ax.rect.x + 5, ax.rect.y), int(u * 0.95), theme.FG, bold=True)
 
@@ -664,15 +700,16 @@ class MotionScreen(Screen):
                 graph_line(surf, theme.NEGATIVE if marks else color, ax.point(tx, half.before),
                                  ax.point(tx, half.after), 2 if marks else 1)
             if marks and self.show_sections:
-                point_marker(surf, theme.PROCESS, ax.point(half.t0 / math.pi, half.y), 3)
+                point_marker(surf, theme.PROCESS, ax.point(half.t0 / math.pi, half.y),
+                             max(3, round(self.u*.23)) if self.lecture else 3)
 
     def _draw_timeline(self, surf):
         u = self.u
         ax = self.time_ax
         t0, t1 = self._time_window()
         ax.x0, ax.x1, ax.y0, ax.y1 = t0 / math.pi, t1 / math.pi, -self.ext, self.ext
-        self._title(surf, "m_time", self.time_title, ax.rect.right)
-        ax.frame(surf, int(u * 0.85), xticks=8, yticks=4, xlabel=t("g_t"))
+        self._title(surf, "short_time" if self.lecture else "m_time", self.time_title, ax.rect.right)
+        ax.frame(surf, int(u * 0.85), xticks=5 if self.lecture else 8, yticks=4, xlabel=t("g_t"), xfmt=(lambda _: "") if not self.readouts and t0 > 0 else None)
         ay = ax.py(nm.A)
         dashed_polyline(surf, theme.NEGATIVE, [(ax.rect.x, ay), (ax.rect.right, ay)], dash=5, gap=4, width=1)
         draw_text(surf, t("g_a"), (ax.rect.right - 4, ay - 2), int(u * 0.85), theme.NEGATIVE, anchor="bottomright")
@@ -681,7 +718,8 @@ class MotionScreen(Screen):
             self._draw_curve_in_time(surf, ax, self.twin, t0, theme.TWIN, False)
         mo = self.motion
         self._draw_curve_in_time(surf, ax, mo, t0, theme.PROCESS, True)
-        point_marker(surf, theme.CURSOR, ax.point(mo.t / math.pi, mo.state()[1]), 6)
+        if self.readouts or self.show_projection:
+            point_marker(surf, theme.CURSOR, ax.point(mo.t / math.pi, mo.state()[1]), 6)
         surf.set_clip(None)
 
     def _draw_projection(self, surf):
@@ -755,24 +793,25 @@ class MotionScreen(Screen):
         first = max(0, last - TRACK + 1)
         ax.x0, ax.x1 = first - 0.5, first + TRACK - 0.5
         ax.y0, ax.y1 = -self.ext, self.ext
-        self._title(surf, "m_twins" if self.twin else "m_seq", self.twin_title, ax.rect.right)
-        ax.frame(surf, fs, xticks=5, yticks=3, xlabel=t("g_n"))
+        title = "short_twins" if self.lecture else ("m_twins" if self.twin else "m_seq")
+        self._title(surf, title, self.twin_title, ax.rect.right)
+        ax.frame(surf, fs, xticks=5, yticks=3, xlabel=t("g_n"), xfmt=(lambda _: "") if not self.readouts and first else None)
         rows = [(n,a,b) for n,a,b in self.track if first <= n < first + TRACK]
         main = [(n, a) for n, a, _ in rows]
         twin = [(n, b) for n, _, b in rows if b is not None]
         surf.set_clip(ax.rect)
         plot.point_process(surf, ax, main, theme.PROCESS, stems=True,
-                           highlight=main[-1] if main else None)
+                           highlight=main[-1] if main and self.readouts else None, marker_radius=round(u*.3) if self.lecture else None)
         if self.twin:
             plot.point_process(surf, ax, twin, theme.TWIN, secondary=True, stems=True,
-                               highlight=twin[-1] if twin else None)
+                               highlight=twin[-1] if twin and self.readouts else None, marker_radius=round(u*.3) if self.lecture else None)
         surf.set_clip(None)
         draw_text(surf, t("g_yn"), (ax.rect.x+5,ax.rect.y), fs, bold=True)
         if self.twin:
             draw_legend(surf, [("circle",theme.PROCESS,t("twin_main_legend")),
                               ("diamond",theme.TWIN,t("twin_second_legend"))],
                         ax.rect.right, ax.rect.y-int(u*1.4), fs)
-            text = t("twin_split_short", n=self.split_n-self.twin_start) if self.split_n is not None else t("twin_same_short")
+            text = t("short_split" if self.lecture else "twin_split_short", n=self.split_n-self.twin_start) if self.split_n is not None else t("twin_same_short")
             draw_text(surf, text, (ax.rect.x, ax.rect.bottom+int(u*1.7)),
                       fit_text(text,fs,ax.rect.width), theme.NEGATIVE if self.split_n else theme.MUTED)
 
@@ -797,8 +836,12 @@ class MotionScreen(Screen):
     def test_setup(self, preset=None, seconds=0.0):
         if preset:
             self._set_scenario(preset)
+        if self.lecture and seconds > 0:
+            self.running = True
         for _ in range(int(seconds * 30)):
             self.update(1 / 30)
+        if self.lecture:
+            self.running = False
 
 
 def superscript(k):

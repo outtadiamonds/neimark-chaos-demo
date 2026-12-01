@@ -3,7 +3,7 @@ import pygame
 from .. import resources as res
 from .. import theme
 from ..i18n import t
-from ..ui.widgets import draw_text, fit_text
+from ..ui.widgets import Button, draw_text, fit_text
 
 
 class Screen:
@@ -30,6 +30,27 @@ class Screen:
     def draw(self, surf):
         for wdg in self.widgets:
             wdg.draw(surf)
+
+
+class ExperimentScreen(Screen):
+    def __init__(self, app, lecture=False):
+        super().__init__(app)
+        self.lecture = lecture
+        self.b_values = Button(lambda: t("hide_values" if self.readouts else "show_values"), self.toggle_values)
+        self.b_values.visible = lecture
+
+    @property
+    def readouts(self):
+        return getattr(self.app, "readouts", {}).get(self.lecture, not self.lecture)
+
+    def toggle_values(self):
+        self.app.readouts[self.lecture] = not self.readouts
+
+    def handle(self, event):
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_v:
+            self.toggle_values()
+            return True
+        return super().handle(event)
 
 
 def draw_header(surf, w, h, lines):

@@ -135,7 +135,7 @@ class UiSmokeTest(unittest.TestCase):
         demo._set_explain("fast")
         click(app, demo.b_step.rect.center)
         frames(app, 30)
-        self.assertGreaterEqual(demo.built, 1)
+        self.assertEqual(demo.built, 2)
         click(app, demo.b_run.rect.center)
         frames(app, 60)
         click(app, demo.b_run.rect.center)
@@ -168,7 +168,7 @@ class UiSmokeTest(unittest.TestCase):
         drag(app, demo.axes[1].rect.center, (demo.axes[1].rect.x + 5, demo.axes[1].rect.centery))
         frames(app, 3)
         click(app, demo.b_reset.rect.center)
-        self.assertEqual(demo.built, 0)
+        self.assertEqual(demo.built, 1)
         click(app, demo.b_back.rect.center)
         self.assertEqual(app.active, "menu")
 
@@ -418,7 +418,8 @@ class UiSmokeTest(unittest.TestCase):
             pdf = os.path.join(tmp, "pdf")
             os.makedirs(pdf)
             for lang in ("ru", "en"):
-                open(os.path.join(pdf, f"theory_{lang}.pdf"), "w").close()
+                for book in ("theory", "lecturer"):
+                    open(os.path.join(pdf, f"{book}_{lang}.pdf"), "w").close()
             zips = packaging.make_both(plat, show, os.path.join(tmp, "dist"), pdf)
             self.assertEqual(len(zips), 2)
             dev = os.path.join(tmp, "build", packaging.DEV_NAME)
@@ -438,6 +439,7 @@ class UiSmokeTest(unittest.TestCase):
             with zipfile.ZipFile(archive) as z:
                 names = z.namelist()
             self.assertIn(f"{packaging.NAME}/theory_ru.pdf", names)
+            self.assertFalse(any("lecturer" in name or "DEMO_SPEECH" in name for name in names))
             self.assertNotIn(f"{packaging.NAME}/_internal/assets/{packaging.MARKER}", names)
             packaging.export_show(os.path.join(out, packaging.DEV_NAME), {"design.json": b"{}"})  # повторно — поверх старой
         finally:
